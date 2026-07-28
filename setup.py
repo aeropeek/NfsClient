@@ -38,7 +38,7 @@ setup(
     platforms='any',
     url=about["__url__"],
     packages=["pyNfsClient"],
-    python_requires=">=2.7",
+    python_requires=">=3.10",
     keywords="RPC NFS struct",
     classifiers=[
         'Development Status :: 3 - Alpha',
@@ -48,8 +48,11 @@ setup(
         'Topic :: System :: Filesystems',
         'Topic :: Software Development :: Libraries :: Python Modules',
         'Natural Language :: English',
-        'Programming Language :: Python :: 2.7',
-        'Programming Language :: Python :: 3.6',
-        'Programming Language :: Python :: 3.7',
+        'Programming Language :: Python :: 3',
+        'Programming Language :: Python :: 3.10',
+        'Programming Language :: Python :: 3.11',
+        'Programming Language :: Python :: 3.12',
+        'Programming Language :: Python :: 3.13',
+        'Programming Language :: Python :: 3.14',
     ],
 )
