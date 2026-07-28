@@ -12,14 +12,21 @@ Constructed parameters sent via RPC and then analyse the response in reference t
 You could form your custom scenarios that consist of basic actions to meet expecations.
 **Currently only NFS v3 supported, NFS v4.1 is under development.**
 
-pyNfsClient is operating system and application independent. The toolkit is implemented using 
-`Python <https://www.python.org>`__, supports both
-Python 2.7 and Python 3.
+pyNfsClient is operating system and application independent. The toolkit is implemented using
+`Python <https://www.python.org>`__ 3.10+.
+
+This fork (aeropeek/NfsClient) adds fail-closed RPC error handling, custom XIDs,
+RPC header overrides for fuzzing, and opaque filename packing. See ``HISTORY.md``.
+
+**Behavioral note (0.2.0+):** ``RPC.request`` raises ``RPCProtocolError`` on RPC-layer
+failures instead of returning a garbage buffer. Callers that previously relied on
+swallowed errors must catch ``RPCProtocolError``. Successful calls still return NFS
+payload bytes only. ``XDRError`` remains distinct (illegal NFS XDR / ``nfsstat3``).
 
 pyNfsClient project is hosted on GitHub_ where you can find source code,
 an issue tracker, and some further documentation.
 
-.. _GitHub: https://github.com/CharmingYang0/NfsClient
+.. _GitHub: https://github.com/aeropeek/NfsClient
 .. _PyPI: https://pypi.org/project/pyNfsClient
 
 .. image:: https://img.shields.io/pypi/v/pyNfsClient.svg?label=version
@@ -102,6 +109,18 @@ Below is a simple example which lookup a file and then do several operations on 
     else:
         mount.disconnect()
         portmap.disconnect()
+
+Fuzzing / DRC helpers
+---------------------
+
+* Custom ``xid=`` on NFS ops and ``RPC.request``
+* Override ``nfs_program`` / ``nfs_version`` / ``rpc_version`` for bogus RPC headers
+* Opaque filenames: ``filename_is_string=False`` (or ``*_is_string=False``) uses
+  ``pack_opaque`` so non-UTF-8 bytes are not mangled
+* Wire capture without monkey-patching sockets: ``rpc.last_exchange``
+  (``RPCExchange``) or assign ``rpc.trace = callback``
+* Example (live server): ``python examples/drc_mkdir_xid.py <host> [/export]``
+* Unit tests (fake sockets): ``python -m unittest discover -s tests -v``
 
 License
 -------

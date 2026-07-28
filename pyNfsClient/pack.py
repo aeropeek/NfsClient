@@ -1,6 +1,12 @@
 import struct
-from xdrlib import Packer, Unpacker, ConversionError
-from xdrlib import Error as XDRError
+
+try:
+    from xdrlib import Packer, Unpacker, ConversionError
+    from xdrlib import Error as XDRError
+except ImportError:  # Python 3.13+ removed stdlib xdrlib
+    from ._xdrlib import Packer, Unpacker, ConversionError
+    from ._xdrlib import Error as XDRError
+
 from . import const
 from . import rtypes as types
 
