@@ -31,7 +31,11 @@ _RAW_PREFIX_LEN = 64
 
 @dataclass(frozen=True)
 class RPCExchange:
-    """Wire bytes for the most recent RPC call/reply (optional tracing)."""
+    """Wire bytes for the most recent RPC call/reply (optional tracing).
+
+    Always populated once the CALL is packed — including send/recv failures —
+    so callers can dump probe artifacts without monkey-patching sockets.
+    """
 
     call_bytes: bytes
     reply_bytes: bytes
@@ -39,6 +43,7 @@ class RPCExchange:
     program: int
     program_version: int
     procedure: int
+    error: Optional[str] = None
 
 
 class RPCProtocolError(Exception):
@@ -53,6 +58,7 @@ class RPCProtocolError(Exception):
         reply_stat: Optional[int] = None,
         accept_stat: Optional[int] = None,
         raw_reply_prefix: bytes = b"",
+        call_bytes: bytes = b"",
     ):
         super().__init__(message)
         self.message = message
@@ -61,6 +67,7 @@ class RPCProtocolError(Exception):
         self.reply_stat = reply_stat
         self.accept_stat = accept_stat
         self.raw_reply_prefix = raw_reply_prefix or b""
+        self.call_bytes = call_bytes or b""
 
     @property
     def raw_reply_prefix_hex(self) -> str:
@@ -78,6 +85,8 @@ class RPCProtocolError(Exception):
             parts.append(f"accept_stat={self.accept_stat}")
         if self.raw_reply_prefix:
             parts.append(f"raw_prefix={self.raw_reply_prefix_hex}")
+        if self.call_bytes:
+            parts.append(f"call_len={len(self.call_bytes)}")
         return " ".join(parts)
 
 
@@ -240,29 +249,46 @@ class RPC:
 
         call_record = struct.pack("!L", 0x80000000 + len(proto)) + proto
 
-        self.client.sendall(call_record)
-
         reply_body = b""
-        last_fragment = False
-        while not last_fragment:
-            fragment = self.recv()
-            frag_header = struct.unpack("!L", fragment[:4])[0]
-            last_fragment = (frag_header & 0x80000000) != 0
-            reply_body += fragment[4:]
+        request_error: Optional[BaseException] = None
+        try:
+            self.client.sendall(call_record)
 
-        exchange = RPCExchange(
-            call_bytes=call_record,
-            reply_bytes=reply_body,
-            xid=rpc_xid,
-            program=program,
-            program_version=program_version,
-            procedure=procedure,
-        )
-        self.last_exchange = exchange
-        if self.trace is not None:
-            self.trace(exchange)
+            last_fragment = False
+            while not last_fragment:
+                fragment = self.recv()
+                frag_header = struct.unpack("!L", fragment[:4])[0]
+                last_fragment = (frag_header & 0x80000000) != 0
+                reply_body += fragment[4:]
 
-        return parse_rpc_accepted_payload(reply_body, expected_xid=rpc_xid)
+            return parse_rpc_accepted_payload(reply_body, expected_xid=rpc_xid)
+        except Exception as exc:
+            request_error = exc
+            if isinstance(exc, RPCProtocolError) and not exc.call_bytes:
+                exc.call_bytes = call_record
+            raise
+        finally:
+            # Always record the packed CALL (and any reply so far), including
+            # BrokenPipe / mid-recv failures, so Forge can drop sendall patches.
+            exchange = RPCExchange(
+                call_bytes=call_record,
+                reply_bytes=reply_body,
+                xid=rpc_xid,
+                program=program,
+                program_version=program_version,
+                procedure=procedure,
+                error=(
+                    f"{type(request_error).__name__}: {request_error}"
+                    if request_error is not None
+                    else None
+                ),
+            )
+            self.last_exchange = exchange
+            if self.trace is not None:
+                try:
+                    self.trace(exchange)
+                except Exception:
+                    logger.exception("RPC.trace callback failed")
 
     def connect(self):
         self.client = socket.socket(socket.AF_INET, socket.SOCK_STREAM)

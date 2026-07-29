@@ -1,6 +1,19 @@
 Release History
 ===============
 
+0.2.1 (2026-07-29)
+------------------
+
+**Features**
+
+-   ``RPC.request`` always sets ``last_exchange`` and invokes ``trace`` once
+    the CALL is packed — including ``BrokenPipeError`` / mid-recv failures —
+    so callers no longer need to monkey-patch ``socket.sendall``.
+-   ``RPCExchange.error`` records the failure string on non-success paths
+    (``None`` on success).
+-   ``RPCProtocolError.call_bytes`` carries the record-marked CALL for except
+    handlers without a ``trace`` callback.
+
 0.2.0 (2026-07-28)
 ------------------
 

@@ -118,7 +118,8 @@ Fuzzing / DRC helpers
 * Opaque filenames: ``filename_is_string=False`` (or ``*_is_string=False``) uses
   ``pack_opaque`` so non-UTF-8 bytes are not mangled
 * Wire capture without monkey-patching sockets: ``rpc.last_exchange``
-  (``RPCExchange``) or assign ``rpc.trace = callback``
+  (``RPCExchange``) or assign ``rpc.trace = callback``. Both are updated even
+  when ``sendall``/``recv`` fails (``RPCExchange.error`` set; CALL bytes kept).
 * Example (live server): ``python examples/drc_mkdir_xid.py <host> [/export]``
 * Unit tests (fake sockets): ``python -m unittest discover -s tests -v``
 
