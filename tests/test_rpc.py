@@ -119,6 +119,8 @@ class RPCRequestTests(unittest.TestCase):
         self.assertEqual(out, b"")
         self.assertIsInstance(rpc.last_exchange, RPCExchange)
         self.assertEqual(rpc.last_exchange.xid, xid)
+        self.assertIsNone(rpc.last_exchange.error)
+        self.assertTrue(rpc.last_exchange.call_bytes.startswith(b"\x80"))
 
     def test_happy_path_write_shaped_nfs_status(self):
         xid = 42
@@ -143,6 +145,10 @@ class RPCRequestTests(unittest.TestCase):
         self.assertEqual(ctx.exception.accept_stat, 5)
         # Ensure we never hand header bytes back
         self.assertIsNone(getattr(ctx.exception, "returned", None))
+        self.assertTrue(ctx.exception.call_bytes.startswith(b"\x80"))
+        self.assertIsNotNone(rpc.last_exchange)
+        self.assertIsNotNone(rpc.last_exchange.error)
+        self.assertIn("RPCProtocolError", rpc.last_exchange.error)
 
     def test_accept_stat_cannot_surface_as_xdr_via_return(self):
         """Regression: rejected RPC must not return bytes for NFS unpack."""
@@ -165,6 +171,7 @@ class RPCRequestTests(unittest.TestCase):
         with self.assertRaises(RPCProtocolError) as ctx:
             rpc.request(100003, 3, 0, xid=1)
         self.assertIn("connection closed", str(ctx.exception).lower())
+        self.assertTrue(ctx.exception.call_bytes.startswith(b"\x80"))
 
     def test_empty_recv_raises(self):
         rpc = RPC("127.0.0.1", 2049, timeout=1.0)
@@ -197,6 +204,72 @@ class RPCRequestTests(unittest.TestCase):
         self.assertEqual(len(seen), 1)
         self.assertEqual(seen[0].xid, xid)
         self.assertTrue(seen[0].call_bytes.startswith(b"\x80"))
+        self.assertIsNone(seen[0].error)
+
+    def test_sendall_broken_pipe_records_call_and_traces(self):
+        seen = []
+        xid = 0xBEEF
+        rpc = RPC("127.0.0.1", 2049, timeout=1.0)
+        sock = FakeSocket()
+
+        def boom(data):
+            raise BrokenPipeError(32, "Broken pipe")
+
+        sock.sendall = boom
+        rpc.client = sock
+        rpc.trace = seen.append
+
+        with self.assertRaises(BrokenPipeError):
+            rpc.request(100003, 3, 0, xid=xid)
+
+        self.assertEqual(len(seen), 1)
+        self.assertIs(rpc.last_exchange, seen[0])
+        self.assertEqual(rpc.last_exchange.xid, xid)
+        self.assertTrue(rpc.last_exchange.call_bytes.startswith(b"\x80"))
+        self.assertEqual(
+            struct.unpack_from("!L", rpc.last_exchange.call_bytes, 4)[0], xid
+        )
+        self.assertEqual(rpc.last_exchange.reply_bytes, b"")
+        self.assertIsNotNone(rpc.last_exchange.error)
+        self.assertIn("BrokenPipeError", rpc.last_exchange.error)
+
+    def test_recv_fail_after_send_records_call_and_traces(self):
+        seen = []
+        xid = 0xC0FFEE
+        rpc = RPC("127.0.0.1", 2049, timeout=1.0)
+        rpc.client = FakeSocket(b"")  # sendall ok; recv → connection closed
+        rpc.trace = seen.append
+
+        with self.assertRaises(RPCProtocolError) as ctx:
+            rpc.request(100003, 3, 7, data=b"\x00\x00\x00\x01", xid=xid)
+
+        self.assertEqual(len(seen), 1)
+        self.assertEqual(rpc.last_exchange.call_bytes, seen[0].call_bytes)
+        self.assertTrue(rpc.last_exchange.call_bytes.startswith(b"\x80"))
+        self.assertEqual(rpc.last_exchange.reply_bytes, b"")
+        self.assertIn("connection closed", rpc.last_exchange.error.lower())
+        self.assertEqual(ctx.exception.call_bytes, rpc.last_exchange.call_bytes)
+        # CALL was actually handed to the socket
+        self.assertEqual(bytes(rpc.client.sent), rpc.last_exchange.call_bytes)
+
+    def test_trace_failure_does_not_mask_transport_error(self):
+        xid = 1
+        rpc = RPC("127.0.0.1", 2049, timeout=1.0)
+
+        class BoomSock(FakeSocket):
+            def sendall(self, data):
+                raise BrokenPipeError(32, "Broken pipe")
+
+        rpc.client = BoomSock()
+
+        def bad_trace(_exchange):
+            raise RuntimeError("trace exploded")
+
+        rpc.trace = bad_trace
+        with self.assertRaises(BrokenPipeError):
+            rpc.request(100003, 3, 0, xid=xid)
+        self.assertIsNotNone(rpc.last_exchange)
+        self.assertIn("BrokenPipeError", rpc.last_exchange.error)
 
     def test_rpc_version_and_program_in_call(self):
         xid = 5
